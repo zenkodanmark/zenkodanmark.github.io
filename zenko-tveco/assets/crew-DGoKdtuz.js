@@ -1,0 +1,1 @@
+var e=[{id:`emp-ole`,name:`Ole`,role:`mester`,language:`da`,pin:`1307`,initials:`OL`},{id:`emp-emilia`,name:`Emilia`,role:`mester`,language:`da`,pin:`2580`,initials:`EM`}];function t(e){return e===`svend`||e===`laerling`}function n(e){return e===`mester`}var r=[`emp-ole`,`emp-emilia`];export{n as i,r as n,t as r,e as t};

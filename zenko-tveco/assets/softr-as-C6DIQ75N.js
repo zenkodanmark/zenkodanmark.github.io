@@ -1,0 +1,1 @@
+import{r as e}from"./react-SIfiwpqq.js";var t=e({ensureSoftrAs:()=>i,hydrateSoftrSlip:()=>a,softrAsFieldItems:()=>r,softrAsSlips:()=>n});function n(){return[]}function r(){return[]}function i(e){return e}function a(e){return e}export{t as i,r as n,n as r,a as t};

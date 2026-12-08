@@ -1,0 +1,1 @@
+import{r as e}from"./react-SIfiwpqq.js";var t=e({ensureSoftrEr:()=>r,hydrateSoftrEnt:()=>i,softrErReports:()=>n});function n(){return[]}function r(e){return e}function i(e){return e}export{n,t as r,i as t};
