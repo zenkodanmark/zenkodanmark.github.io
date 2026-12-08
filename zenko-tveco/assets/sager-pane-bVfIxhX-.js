@@ -1,0 +1,1 @@
+import{t as e}from"./mester-desk-M1MWTuz3.js";export{e as SagerPane};
