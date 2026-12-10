@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffc107">
+<meta name="color-scheme" content="dark">
+<meta name="format-detection" content="telephone=no">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="To-do">
+<meta name="description" content="Oles personlige to-do-liste">
+<title>Oles to-do</title>
+<link rel="manifest" href="/ole-todo/manifest.webmanifest">
+<link rel="icon" href="/ole-todo/icon-192.png" type="image/png">
+<link rel="apple-touch-icon" href="/ole-todo/apple-touch-icon.png" sizes="180x180">
+<link rel="stylesheet" href="/ole-todo/app.css">
+</head>
+<body>
+<section id="screen-pin">
+  <div class="pin">
+    <h1>Oles to-do</h1>
+    <p class="brand">Zenko Danmark</p>
+    <p id="pin-title">Henter…</p>
+    <p id="pin-help"></p>
+    <p id="pin-error" role="alert" hidden></p>
+    <div id="pin-dots" aria-hidden="true"></div>
+    <div id="pin-keys" hidden>
+      <button type="button" data-k="1">1</button>
+      <button type="button" data-k="2">2</button>
+      <button type="button" data-k="3">3</button>
+      <button type="button" data-k="4">4</button>
+      <button type="button" data-k="5">5</button>
+      <button type="button" data-k="6">6</button>
+      <button type="button" data-k="7">7</button>
+      <button type="button" data-k="8">8</button>
+      <button type="button" data-k="9">9</button>
+      <span class="key-gap"></span>
+      <button type="button" data-k="0">0</button>
+      <button type="button" data-k="bs" aria-label="Fortryd ciffer">←</button>
+      <button type="button" data-k="ok" id="pin-ok">OK</button>
+    </div>
+  </div>
+</section>
+
+<section id="screen-app" hidden>
+  <header class="topbar">
+    <div class="topbar-row">
+      <h1>Oles to-do</h1>
+      <button type="button" id="btn-refresh">Opdater</button>
+    </div>
+    <p id="status-line" aria-live="polite">Sidst opdateret kl. —</p>
+  </header>
+  <div class="pad">
+    <div id="filters" role="group" aria-label="Filter">
+      <button type="button" data-filter="aaben" aria-pressed="true">Åbne</button>
+      <button type="button" data-filter="afventer" aria-pressed="false">Afventer</button>
+      <button type="button" data-filter="udfoert" aria-pressed="false">Udført</button>
+      <button type="button" data-filter="alle" aria-pressed="false">Alle</button>
+    </div>
+    <label class="sr" for="q">Søg i to-dos</label>
+    <input id="q" type="search" placeholder="Søg i to-dos" enterkeyhint="search" autocomplete="off" autocapitalize="off">
+    <div id="pull" hidden>Træk ned for at opdatere</div>
+    <div id="list"></div>
+  </div>
+  <button type="button" id="btn-add">+ Ny to-do</button>
+</section>
+
+<section id="screen-detail" hidden>
+  <header class="topbar">
+    <button type="button" id="btn-back">← Tilbage</button>
+  </header>
+  <div id="detail-body" class="pad"></div>
+  <div class="actionbar" id="detail-actions" hidden>
+    <button type="button" id="btn-done">Udført</button>
+    <button type="button" id="btn-note">Tilføj note</button>
+  </div>
+</section>
+
+<div id="sheet" hidden>
+  <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <h2 id="sheet-title"></h2>
+    <div id="sheet-body"></div>
+  </div>
+</div>
+
+<script src="/ole-todo/app.js"></script>
+</body>
+</html>
