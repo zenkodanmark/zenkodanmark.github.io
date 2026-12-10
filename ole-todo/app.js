@@ -27,7 +27,12 @@
     queue: [],
     detail: null,
     sheet: null,
+    openCards: {},
+    actionNr: null,
+    draftImage: null,
   };
+  var queueWrite = Promise.resolve();
+  var imageUrls = {};
 
   function lsGet(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -174,6 +179,15 @@
             return { date: String((n && n.date) || ""), text: String((n && n.text) || "") };
           })
         : [],
+      images: Array.isArray(t.images)
+        ? t.images.map(function (img) {
+            return {
+              id: String((img && img.id) || ""),
+              caption: String((img && img.caption) || ""),
+              created_at: String((img && img.created_at) || ""),
+            };
+          }).filter(function (img) { return img.id; })
+        : [],
     };
     todo.deadline_date = parseDeadlineDate(todo);
     if (!todo.deadline && todo.deadline_date) todo.deadline = daFromYmd(todo.deadline_date);
@@ -300,12 +314,59 @@
     return s;
   }
 
-  function loadQueue() {
-    var q = lsJSON(LS_QUEUE);
-    return Array.isArray(q) ? q : [];
+  function idb() {
+    return new Promise(function (resolve, reject) {
+      var req = indexedDB.open("ole-todo", 1);
+      req.onupgradeneeded = function () {
+        if (!req.result.objectStoreNames.contains("kv")) req.result.createObjectStore("kv");
+      };
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+  function idbGet(key) {
+    return idb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction("kv", "readonly");
+        var r = tx.objectStore("kv").get(key);
+        r.onsuccess = function () { resolve(r.result); };
+        r.onerror = function () { reject(r.error); };
+      });
+    });
+  }
+  function idbSet(key, value) {
+    return idb().then(function (db) {
+      return new Promise(function (resolve, reject) {
+        var tx = db.transaction("kv", "readwrite");
+        tx.objectStore("kv").put(value, key);
+        tx.oncomplete = function () { resolve(); };
+        tx.onerror = function () { reject(tx.error); };
+      });
+    });
+  }
+  function loadQueueFromStore() {
+    return idbGet("queue").then(function (q) {
+      if (Array.isArray(q)) {
+        state.queue = q;
+        return;
+      }
+      var old = lsJSON(LS_QUEUE);
+      state.queue = Array.isArray(old) ? old : [];
+      if (state.queue.length) {
+        lsDel(LS_QUEUE);
+        return idbSet("queue", state.queue);
+      }
+    }).catch(function () {
+      var old = lsJSON(LS_QUEUE);
+      state.queue = Array.isArray(old) ? old : [];
+    });
   }
   function saveQueue() {
-    lsSet(LS_QUEUE, JSON.stringify(state.queue));
+    var snapshot = state.queue.slice();
+    queueWrite = queueWrite.catch(function () { return null; }).then(function () {
+      return idbSet("queue", snapshot);
+    });
+    return queueWrite;
   }
   function loadCache() {
     var data = lsJSON(LS_LIST);
@@ -334,6 +395,7 @@
     mockState = {
       nextNr: 131,
       pending: [],
+      files: {},
       todos: [
         {
           nr: 117,
@@ -349,6 +411,7 @@
             { date: da(d(-3)) + " 08:10", text: "Fik et tilbud fra Stilladsgruppen. For dyrt." },
             { date: da(d(-1)) + " 16:40", text: "Ringer til Stilladsgruppen i morgen tidlig." },
           ],
+          images: [{ id: "mock-117", caption: "Stillads mod gaden", created_at: d(-1) + "T16:40:00" }],
         },
         {
           nr: 112,
@@ -407,7 +470,7 @@
         },
         {
           nr: 130,
-          title: "Hent mørtel",
+          title: "Hent mørtel til soklen på Prøvesten, og tag også den hvide tape plus ekstra hjørneprofiler med tilbage til pladsen inden frokost",
           status: "ÅBEN",
           owner: "Ole",
           owner_bot: "",
@@ -462,6 +525,15 @@
         },
       ],
     };
+    var paint = document.createElement("canvas");
+    paint.width = 120;
+    paint.height = 90;
+    var g = paint.getContext("2d");
+    g.fillStyle = "#ffc107";
+    g.fillRect(0, 0, 120, 90);
+    g.fillStyle = "#1a1408";
+    g.fillRect(18, 22, 84, 46);
+    mockState.files["mock-117"] = { mime: "image/png", b64: paint.toDataURL("image/png").split(",")[1] };
     return mockState;
   }
 
@@ -475,6 +547,14 @@
       return { ok: true };
     }
     if (sessionPin === "9999") throw new ApiError("pin", "pin");
+    if (body.action === "image") {
+      var file = mock.files[String(body.id || "")];
+      if (!file) throw new ApiError("reject", "Ukendt billede");
+      var bin = atob(file.b64);
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      return new Blob([arr], { type: file.mime || "image/jpeg" });
+    }
     if (body.action === "list") {
       return {
         updated_at: new Date().toISOString(),
@@ -484,6 +564,14 @@
       };
     }
     if (body.action === "submit") {
+      try {
+        window.__oleSubmits = window.__oleSubmits || [];
+        window.__oleSubmits.push(JSON.parse(JSON.stringify(body)));
+      } catch (e) { /* test hook */ }
+      if (body.image && body.image.data) {
+        var storedId = "up-" + Math.random().toString(36).slice(2, 8);
+        mock.files[storedId] = { mime: body.image.mime || "image/jpeg", b64: body.image.data };
+      }
       var id = "p" + Math.random().toString(36).slice(2, 10);
       mock.pending.unshift({
         id: id,
@@ -522,8 +610,15 @@
       signal: ctrl.signal,
     })
       .then(function (res) {
+        if (body.action === "image") {
+          if (res.status === 401) throw new ApiError("pin", "pin");
+          if (res.status === 413) throw new ApiError("reject", "Billedet er for stort");
+          if (!res.ok) throw new ApiError(res.status >= 500 ? "network" : "reject", "Kunne ikke hente billede");
+          return res.blob();
+        }
         return res.json().catch(function () { return null; }).then(function (data) {
           if (res.status === 401 || (data && data.error === "pin")) throw new ApiError("pin", "pin");
+          if (res.status === 413) throw new ApiError("reject", "Billedet er for stort");
           if (!res.ok) {
             var msg = data && typeof data.error === "string" ? data.error : "Noget gik galt";
             throw new ApiError(res.status >= 500 ? "network" : "reject", msg);
@@ -544,6 +639,9 @@
     if (item.kind === "ny") {
       body.priority = item.priority || "P2";
       if (item.deadline) body.deadline = item.deadline;
+    }
+    if (item.image && item.image.data && item.image.mime) {
+      body.image = { data: item.image.data, mime: item.image.mime };
     }
     return body;
   }
@@ -605,6 +703,7 @@
         status: q.status === "rejected" ? "rejected" : "pending",
         result: q.result || null,
         queued: !q.serverId && q.status !== "rejected",
+        image: !!(q.image && q.image.data),
       };
     });
     return local.concat(remote.map(function (p) {
@@ -730,6 +829,7 @@
       serverId: null,
       sent: false,
       result: null,
+      image: fields.image && fields.image.data ? { data: fields.image.data, mime: fields.image.mime } : null,
     });
     saveQueue();
     render();
@@ -860,7 +960,10 @@
 
   function boot() {
     sessionPin = lsGet(LS_PIN) || "";
-    state.queue = loadQueue();
+    loadQueueFromStore().then(loadStoredLogo).catch(function () { return null; }).then(startBoot);
+  }
+
+  function startBoot() {
     var cache = loadCache();
     if (sessionPin && cache) {
       state.data = cache;
@@ -993,6 +1096,7 @@
     var box = el("div", { class: rejected ? "wait bad" : "wait" });
     box.append(el("div", { text: rejected ? "Afvist af To Do" : "Sendt – venter på To Do" }));
     if (req.text) box.append(el("div", { class: "wait-text", text: req.text }));
+    if (req.image) box.append(el("div", { class: "wait-text", text: "Billede vedhæftet" }));
     if (rejected && req.result) box.append(el("div", { class: "wait-text", text: req.result }));
     return box;
   }
@@ -1017,30 +1121,79 @@
     return "";
   }
 
+  function notesList(notes) {
+    var ul = el("ul", { class: "notes card-notes" });
+    sortedNotes(notes).forEach(function (note) {
+      var li = el("li");
+      if (note.date) li.append(el("time", { text: formatNoteDate(note.date) }));
+      li.append(el("p", { text: note.text }));
+      ul.append(li);
+    });
+    return ul;
+  }
+
+  function thumbButton(img) {
+    var btn = el("button", {
+      type: "button",
+      class: "thumb",
+      "data-act": "thumb",
+      "data-id": img.id,
+      "aria-label": img.caption || "Billede",
+    });
+    btn.append(el("img", { alt: img.caption || "Billede", "data-src-id": img.id }));
+    return btn;
+  }
+
   function renderCard(todo) {
     var key = statusKey(todo.status);
     var label = STATUS_LABEL[key] || String(todo.status || "").toUpperCase() || "ÅBEN";
     var owner = todo.owner || todo.owner_bot;
     var reqs = requestsFor(todo.nr);
-    var card = el("button", {
-      type: "button",
+    var images = todo.images || [];
+    var extra = todo.notes.length + images.length;
+    var open = !!state.openCards[String(todo.nr)];
+    var card = el("article", {
       class: "card " + cardEdge(todo) + (key === "slettet" ? " is-slettet" : ""),
       "data-nr": String(todo.nr),
+      "data-extra": String(extra),
     });
-    var top = el("div", { class: "card-top" }, [
+    var fold = el("button", {
+      type: "button",
+      class: "btn-fold",
+      "data-act": "fold",
+      text: open ? "Luk" : "Åben",
+      hidden: !open && extra === 0 && String(todo.title || "").length < 80,
+    });
+    card.append(el("div", { class: "card-top" }, [
       el("div", { class: "nr", text: "#" + todo.nr }),
-      badge(todo.priority),
-    ]);
-    card.append(top);
-    card.append(el("p", { class: "title", text: todo.title || "(uden titel)" }));
+      fold,
+    ]));
+    card.append(el("p", { class: open ? "title" : "title clamp", text: todo.title || "(uden titel)" }));
     card.append(el("div", { class: "meta" }, [
       el("span", { class: "chip chip-" + key, text: label }),
+      badge(todo.priority),
     ]));
     var info = deadlineInfo(todo);
     var dline = deadlineNode(info);
     if (dline) card.append(dline);
     if (owner) card.append(el("p", { class: "owner", text: "Ejer " + owner }));
+    if (images.length) {
+      card.append(el("p", { class: "pic-count", text: images.length === 1 ? "1 billede" : images.length + " billeder" }));
+    }
     reqs.forEach(function (req) { card.append(waitBox(req)); });
+    if (open) {
+      if (todo.notes.length) card.append(notesList(todo.notes));
+      if (images.length) {
+        var thumbs = el("div", { class: "thumbs" });
+        images.forEach(function (img) { thumbs.append(thumbButton(img)); });
+        card.append(thumbs);
+      }
+    }
+    card.append(el("div", { class: "card-actions" }, [
+      el("button", { type: "button", class: "act-note", "data-act": "note", text: "Note" }),
+      el("button", { type: "button", class: "act-image", "data-act": "image", text: "Billede" }),
+      el("button", { type: "button", class: "act-done", "data-act": "done", text: "Udført" }),
+    ]));
     return card;
   }
 
@@ -1054,8 +1207,7 @@
       deadline_date: ymd,
       priority: normPriority(req.priority || ""),
     };
-    var card = el("button", {
-      type: "button",
+    var card = el("article", {
       class: "card is-pending",
       "data-pending": String(req.id),
     });
@@ -1108,6 +1260,23 @@
         text: query ? "Ingen to-dos matcher søgningen." : "Ingen to-dos her.",
       }));
     }
+    requestAnimationFrame(measureFolds);
+    hydrateThumbs(list);
+  }
+
+  function measureFolds() {
+    Array.prototype.forEach.call(document.querySelectorAll("#list .card[data-nr]"), function (card) {
+      var btn = card.querySelector(".btn-fold");
+      if (!btn) return;
+      var nr = card.getAttribute("data-nr");
+      if (state.openCards[nr]) return;
+      if (Number(card.getAttribute("data-extra") || "0") > 0) {
+        btn.hidden = false;
+        return;
+      }
+      var title = card.querySelector(".title");
+      btn.hidden = !(title && title.scrollHeight > title.clientHeight + 2);
+    });
   }
 
   function currentTodo() {
@@ -1165,22 +1334,16 @@
     var reqs = requestsFor(todo.nr);
     reqs.forEach(function (req) { body.append(waitBox(req)); });
     body.append(el("h3", { class: "notes-h", text: "Noter" }));
-    var notes = sortedNotes(todo.notes);
-    if (!notes.length) {
-      body.append(el("p", { class: "empty", text: "Ingen noter endnu." }));
-    } else {
-      var ul = el("ul", { class: "notes" });
-      notes.forEach(function (note) {
-        var li = el("li");
-        if (note.date) li.append(el("time", { text: formatNoteDate(note.date) }));
-        li.append(el("p", { text: note.text }));
-        ul.append(li);
-      });
-      body.append(ul);
+    if (!todo.notes.length) body.append(el("p", { class: "empty", text: "Ingen noter endnu." }));
+    else body.append(notesList(todo.notes));
+    if (todo.images && todo.images.length) {
+      body.append(el("h3", { class: "notes-h", text: "Billeder" }));
+      var thumbs = el("div", { class: "thumbs" });
+      todo.images.forEach(function (img) { thumbs.append(thumbButton(img)); });
+      body.append(thumbs);
+      hydrateThumbs(body);
     }
-    var pendingDone = reqs.some(function (r) { return r.kind === "udfoert" && r.status !== "rejected"; });
-    var canDone = (key === "aaben" || key === "afventer" || key === "other") && !pendingDone;
-    $("btn-done").hidden = !canDone;
+    $("btn-done").hidden = false;
     actions.hidden = false;
   }
 
@@ -1221,23 +1384,47 @@
     var body = $("sheet-body");
     body.replaceChildren();
     if (kind === "done") {
-      var todo = currentTodo();
-      title.textContent = todo ? "Marker #" + todo.nr + " som udført?" : "Marker som udført?";
+      title.textContent = "Marker #" + state.actionNr + " udført?";
+      body.append(sheetActions("Nej", "Ja", markDone));
+    } else if (kind === "image") {
+      title.textContent = "Billede til #" + state.actionNr;
+      var pick = el("button", { type: "button", class: "btn-go pick-btn", id: "f-pick", text: "Vælg billede" });
+      var file = el("input", { id: "f-file", type: "file", accept: "image/*", hidden: true });
+      var preview = el("div", { class: "preview-row", id: "f-preview", hidden: true });
+      var img = el("img", { id: "f-preview-img", alt: "Forhåndsvisning" });
+      var remove = el("button", { type: "button", class: "btn-ghost", id: "f-remove", text: "Fjern" });
+      preview.append(img, remove);
+      pick.addEventListener("click", function () { file.click(); });
+      file.addEventListener("change", function () {
+        var chosen = file.files && file.files[0];
+        file.value = "";
+        if (!chosen) return;
+        prepareTodoImage(chosen).then(function (packed) {
+          clearDraft();
+          state.draftImage = packed;
+          img.src = packed.previewUrl;
+          preview.hidden = false;
+          sheetError("");
+        }).catch(function () {
+          sheetError("Billedet kunne ikke bruges. Vælg et mindre JPEG, PNG eller WebP.");
+        });
+      });
+      remove.addEventListener("click", function () {
+        clearDraft();
+        preview.hidden = true;
+        img.removeAttribute("src");
+      });
       body.append(
-        el("label", { for: "f-text", text: "Note (valgfri)" }),
-        el("textarea", {
-          id: "f-text",
-          lang: "da",
-          maxlength: "4000",
-          placeholder: "Skriv eller dikter med mikrofonen på tastaturet.",
-        }),
-        hintNode(),
+        pick,
+        file,
+        preview,
+        el("label", { for: "f-caption", text: "Billedtekst (valgfri)" }),
+        el("textarea", { id: "f-caption", lang: "da", maxlength: "500", placeholder: "Kort tekst til billedet" }),
         el("p", { id: "sheet-error", class: "sheet-error", hidden: true }),
-        sheetActions("Annuller", "Udført", submitDone)
+        sheetActions("Annuller", "Send billede", submitImage)
       );
     } else if (kind === "note") {
-      var host = currentTodo();
-      title.textContent = host ? "Note til #" + host.nr : "Tilføj note";
+      title.textContent = "Note til #" + state.actionNr;
       body.append(
         el("label", { for: "f-text", text: "Note" }),
         el("textarea", {
@@ -1256,6 +1443,7 @@
       });
     } else if (kind === "new") {
       title.textContent = "Ny to-do";
+      clearDraft();
       var pri = el("div", { class: "pri", role: "radiogroup", "aria-label": "Prioritet" });
       ["P1", "P2", "P3"].forEach(function (p) {
         pri.append(el("button", {
@@ -1277,6 +1465,7 @@
         });
       });
       body.append(
+        imagePickerBlock(),
         el("label", { for: "f-text", text: "Hvad skal gøres?" }),
         el("textarea", {
           id: "f-text",
@@ -1310,23 +1499,227 @@
   function sheetError(message) {
     var err = $("sheet-error");
     if (!err) return;
-    err.hidden = false;
-    err.textContent = message;
+    err.hidden = !message;
+    err.textContent = message || "";
   }
 
-  function submitDone() {
-    var todo = currentTodo();
-    if (!todo) return;
-    var text = ($("f-text").value || "").trim();
+  function loadImageElement(file) {
+    return new Promise(function (resolve, reject) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error("billede")); };
+      img.src = url;
+    });
+  }
+
+  function drawScaled(img, maxSide) {
+    var longest = Math.max(img.width, img.height) || 1;
+    var scale = Math.min(1, maxSide / longest);
+    var canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    var ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    return canvas;
+  }
+
+  function canvasBlob(canvas, mime, quality) {
+    return new Promise(function (resolve, reject) {
+      canvas.toBlob(function (blob) {
+        if (!blob) reject(new Error("blob"));
+        else resolve(blob);
+      }, mime, quality);
+    });
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      var reader = new FileReader();
+      reader.onload = function () {
+        var s = String(reader.result || "");
+        var i = s.indexOf(",");
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      reader.onerror = function () { reject(reader.error); };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  function resizeLogo(file) {
+    var mime = file.type === "image/png" || file.type === "image/webp" || file.type === "image/jpeg" ? file.type : "image/jpeg";
+    return loadImageElement(file).then(function (img) {
+      return canvasBlob(drawScaled(img, 512), mime, 0.85);
+    });
+  }
+
+  function prepareTodoImage(file) {
+    var steps = [
+      { side: 1280, q: 0.7 },
+      { side: 1280, q: 0.6 },
+      { side: 1280, q: 0.5 },
+      { side: 1024, q: 0.7 },
+      { side: 1024, q: 0.6 },
+      { side: 1024, q: 0.5 },
+    ];
+    return loadImageElement(file).then(function (img) {
+      var index = 0;
+      var best = null;
+      function next() {
+        if (index >= steps.length) return best;
+        var step = steps[index++];
+        return canvasBlob(drawScaled(img, step.side), "image/jpeg", step.q).then(function (blob) {
+          best = blob;
+          if (blob.size <= 350 * 1024) return blob;
+          return next();
+        });
+      }
+      return next();
+    }).then(function (blob) {
+      if (!blob || blob.size > 4 * 1024 * 1024) throw new Error("stor");
+      return blobToBase64(blob).then(function (data) {
+        return { data: data, mime: "image/jpeg", previewUrl: URL.createObjectURL(blob) };
+      });
+    });
+  }
+
+  function clearDraft() {
+    if (state.draftImage && state.draftImage.previewUrl) URL.revokeObjectURL(state.draftImage.previewUrl);
+    state.draftImage = null;
+  }
+
+  function imagePickerBlock() {
+    var pick = el("button", { type: "button", class: "btn-go pick-btn", text: "Tilføj billede" });
+    var file = el("input", { type: "file", accept: "image/*", hidden: true });
+    var preview = el("div", { class: "preview-row", hidden: true });
+    var img = el("img", { alt: "Forhåndsvisning" });
+    var remove = el("button", { type: "button", class: "btn-ghost", text: "Fjern" });
+    preview.append(img, remove);
+    pick.addEventListener("click", function () { file.click(); });
+    file.addEventListener("change", function () {
+      var chosen = file.files && file.files[0];
+      file.value = "";
+      if (!chosen) return;
+      prepareTodoImage(chosen).then(function (packed) {
+        clearDraft();
+        state.draftImage = packed;
+        img.src = packed.previewUrl;
+        preview.hidden = false;
+        sheetError("");
+      }).catch(function () {
+        sheetError("Billedet kunne ikke bruges. Vælg et mindre JPEG, PNG eller WebP.");
+      });
+    });
+    remove.addEventListener("click", function () {
+      clearDraft();
+      preview.hidden = true;
+      img.removeAttribute("src");
+    });
+    var wrap = el("div");
+    wrap.append(pick, file, preview);
+    return wrap;
+  }
+
+  function showLogoBlob(blob) {
+    if (state.logoUrl) URL.revokeObjectURL(state.logoUrl);
+    state.logoUrl = URL.createObjectURL(blob);
+    Array.prototype.forEach.call(document.querySelectorAll(".logo-img"), function (img) {
+      img.src = state.logoUrl;
+      img.hidden = false;
+    });
+    Array.prototype.forEach.call(document.querySelectorAll(".logo-label"), function (node) {
+      node.textContent = "Skift logo";
+    });
+  }
+
+  function loadStoredLogo() {
+    return idbGet("logo").then(function (blob) {
+      if (blob && blob.size) showLogoBlob(blob);
+    }).catch(function () { return null; });
+  }
+
+  function toggleFold(nr) {
+    var key = String(nr);
+    state.openCards[key] = !state.openCards[key];
+    renderList();
+  }
+
+  function hydrateThumbs(root) {
+    if (!root) return;
+    Array.prototype.forEach.call(root.querySelectorAll("img[data-src-id]"), function (img) {
+      var id = img.getAttribute("data-src-id");
+      loadTodoImage(id).then(function (url) {
+        if (img.isConnected) img.src = url;
+      }).catch(function () {});
+    });
+  }
+
+  function loadTodoImage(id) {
+    if (imageUrls[id]) return Promise.resolve(imageUrls[id]);
+    var key = "/ole-todo/image-cache/" + encodeURIComponent(id);
+    return caches.open("ole-todo-images-v1").then(function (cache) {
+      return cache.match(key).then(function (hit) {
+        if (hit) return hit.blob();
+        return api({ action: "image", id: id }).then(function (blob) {
+          var copy = blob.slice(0, blob.size, blob.type || "image/jpeg");
+          return cache.put(key, new Response(copy, { headers: { "Content-Type": blob.type || "image/jpeg" } })).catch(function () {}).then(function () {
+            return blob;
+          });
+        });
+      });
+    }).then(function (blob) {
+      var url = URL.createObjectURL(blob);
+      imageUrls[id] = url;
+      return url;
+    });
+  }
+
+  function openLightbox(id, alt) {
+    var box = $("lightbox");
+    var img = $("lightbox-img");
+    img.alt = alt || "Billede";
+    img.removeAttribute("src");
+    box.hidden = false;
+    loadTodoImage(id).then(function (url) {
+      if (!box.hidden) img.src = url;
+    }).catch(function () {});
+  }
+
+  function closeLightbox() {
+    $("lightbox").hidden = true;
+    $("lightbox-img").removeAttribute("src");
+  }
+
+  function markDone() {
+    var nr = state.actionNr;
+    if (nr == null) return;
     var go = $("sheet-go");
     if (go) go.disabled = true;
     closeSheet();
-    enqueue({ kind: "udfoert", nr: todo.nr, text: text });
+    enqueue({ kind: "udfoert", nr: nr, text: "" });
+  }
+
+  function askDone(nr) {
+    state.actionNr = Number(nr);
+    openSheet("done");
+  }
+
+  function openNote(nr) {
+    state.actionNr = Number(nr);
+    openSheet("note");
+  }
+
+  function openImage(nr) {
+    state.actionNr = Number(nr);
+    clearDraft();
+    openSheet("image");
   }
 
   function submitNote() {
-    var todo = currentTodo();
-    if (!todo) return;
+    var nr = state.actionNr;
+    if (nr == null) return;
     var text = ($("f-text").value || "").trim();
     if (!text) {
       sheetError("Skriv en note.");
@@ -1337,7 +1730,23 @@
     var go = $("sheet-go");
     if (go) go.disabled = true;
     closeSheet();
-    enqueue({ kind: "note", nr: todo.nr, text: text });
+    enqueue({ kind: "note", nr: nr, text: text });
+  }
+
+  function submitImage() {
+    var nr = state.actionNr;
+    if (nr == null) return;
+    if (!state.draftImage) {
+      sheetError("Vælg et billede.");
+      return;
+    }
+    var caption = ($("f-caption") && $("f-caption").value || "").trim();
+    var image = { data: state.draftImage.data, mime: state.draftImage.mime };
+    var go = $("sheet-go");
+    if (go) go.disabled = true;
+    clearDraft();
+    closeSheet();
+    enqueue({ kind: "billede", nr: nr, text: caption, image: image });
   }
 
   function submitNew() {
@@ -1351,12 +1760,14 @@
       if (field) field.focus();
       return;
     }
+    var image = state.draftImage ? { data: state.draftImage.data, mime: state.draftImage.mime } : null;
     var go = $("sheet-go");
     if (go) go.disabled = true;
+    clearDraft();
     closeSheet();
     state.view = "list";
     state.detail = null;
-    enqueue({ kind: "ny", nr: null, text: text, deadline: deadline || null, priority: priority });
+    enqueue({ kind: "ny", nr: null, text: text, deadline: deadline || null, priority: priority, image: image });
     window.scrollTo(0, 0);
   }
 
@@ -1407,8 +1818,27 @@
   $("list").addEventListener("click", function (e) {
     var card = e.target.closest(".card");
     if (!card) return;
-    if (card.getAttribute("data-nr")) openDetail({ type: "todo", nr: Number(card.getAttribute("data-nr")) });
-    else if (card.getAttribute("data-pending")) openDetail({ type: "pending", id: card.getAttribute("data-pending") });
+    var act = e.target.closest("[data-act]");
+    if (act) {
+      var name = act.getAttribute("data-act");
+      if (name === "thumb") {
+        openLightbox(act.getAttribute("data-id"), act.querySelector("img") && act.querySelector("img").alt);
+        return;
+      }
+      var nr = Number(card.getAttribute("data-nr"));
+      if (name === "fold") toggleFold(nr);
+      else if (name === "note") openNote(nr);
+      else if (name === "image") openImage(nr);
+      else if (name === "done") askDone(nr);
+      return;
+    }
+    if (card.getAttribute("data-pending")) {
+      openDetail({ type: "pending", id: card.getAttribute("data-pending") });
+      return;
+    }
+    if (card.getAttribute("data-nr") && e.target.closest(".nr, .title, .chip, .deadline, .owner, .pic-count")) {
+      openDetail({ type: "todo", nr: Number(card.getAttribute("data-nr")) });
+    }
   });
   $("btn-add").addEventListener("click", function () { openSheet("new"); });
   $("btn-back").addEventListener("click", function () {
@@ -1417,8 +1847,43 @@
     closeSheet();
     render();
   });
-  $("btn-done").addEventListener("click", function () { openSheet("done"); });
-  $("btn-note").addEventListener("click", function () { openSheet("note"); });
+  $("btn-done").addEventListener("click", function () {
+    var todo = currentTodo();
+    if (todo) askDone(todo.nr);
+  });
+  $("btn-note").addEventListener("click", function () {
+    var todo = currentTodo();
+    if (todo) openNote(todo.nr);
+  });
+  $("detail-body").addEventListener("click", function (e) {
+    var act = e.target.closest("[data-act='thumb']");
+    if (!act) return;
+    openLightbox(act.getAttribute("data-id"), act.querySelector("img") && act.querySelector("img").alt);
+  });
+  document.addEventListener("click", function (e) {
+    if (e.target.closest("[data-logo]")) $("logo-file").click();
+  });
+  $("logo-file").addEventListener("change", function () {
+    var file = this.files && this.files[0];
+    this.value = "";
+    if (!file) return;
+    resizeLogo(file).then(function (blob) {
+      return idbSet("logo", blob).then(function () { return blob; });
+    }).then(function (blob) {
+      showLogoBlob(blob);
+      var err = $("logo-error");
+      if (err) err.hidden = true;
+    }).catch(function () {
+      var err = $("logo-error");
+      if (!err) return;
+      err.hidden = false;
+      err.textContent = "Logoet kunne ikke gemmes. Prøv et mindre billede.";
+    });
+  });
+  $("lightbox-close").addEventListener("click", closeLightbox);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && !$("lightbox").hidden) closeLightbox();
+  });
 
   if (window.visualViewport) {
     window.visualViewport.addEventListener("resize", liftSheet);

@@ -47,6 +47,11 @@
 
 <section id="screen-app" hidden>
   <header class="topbar">
+    <button type="button" class="logo-slot" data-logo>
+      <img class="logo-img" alt="" hidden>
+      <span class="logo-label">Tryk for at tilføje logo</span>
+    </button>
+    <p id="logo-error" class="logo-error" hidden></p>
     <div class="topbar-row">
       <h1>Oles to-do</h1>
       <button type="button" id="btn-refresh">Opdater</button>
@@ -70,6 +75,10 @@
 
 <section id="screen-detail" hidden>
   <header class="topbar">
+    <button type="button" class="logo-slot" data-logo>
+      <img class="logo-img" alt="" hidden>
+      <span class="logo-label">Tryk for at tilføje logo</span>
+    </button>
     <button type="button" id="btn-back">← Tilbage</button>
   </header>
   <div id="detail-body" class="pad"></div>
@@ -79,6 +88,11 @@
   </div>
 </section>
 
+<input id="logo-file" type="file" accept="image/*" hidden>
+<div id="lightbox" hidden>
+  <img id="lightbox-img" alt="">
+  <button type="button" id="lightbox-close">Luk</button>
+</div>
 <div id="sheet" hidden>
   <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
     <h2 id="sheet-title"></h2>
