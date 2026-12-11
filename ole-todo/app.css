@@ -585,7 +585,7 @@ button {
 }
 .btn-ghost { background: #3a3228; color: #fff; }
 .btn-go { background: var(--yellow); color: var(--black); }
-.btn-go:disabled, #btn-done:disabled, #btn-note:disabled { opacity: 0.55; }
+.btn-go:disabled, #btn-done:disabled, #btn-note:disabled, .card-actions button:disabled { opacity: 0.55; }
 
 .pin {
   min-height: 100dvh;

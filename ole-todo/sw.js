@@ -1,5 +1,5 @@
 /* Oles to-do. Scope is /ole-todo/ only — do not claim the rest of the site. */
-const CACHE = "ole-todo-shell-v2";
+const CACHE = "ole-todo-shell-v3";
 const SHELL = [
   "/ole-todo/",
   "/ole-todo/index.html",
