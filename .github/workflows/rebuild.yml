@@ -47,13 +47,14 @@ jobs:
           src = Path("srcapp/.output/public")
           dst = Path("site")
           # ole-kalender is Oles shared calendar (not part of Plads).
+          # ole-todo is Oles to-do PWA (not part of Plads).
           # send-test is the two-day LIVA upload page.
           # mangler is the public defect pages (Prøvestenen) plus photos committed by the upload function.
           # lucas-scooter is Lucas' scooter PWA (not part of Plads).
           # foto is the glove-friendly photo upload page (Supabase foto_upload, routed to OneDrive by LIVA), including foto/ro/.
           # None of them are part of the Plads build. Keep applies to both loops so a future build output cannot wipe them.
           # zenko-tveco is the empty Tveco app (own repo, published under /zenko-tveco/).
-          keep = {".git", ".github", "send-test", "ole-kalender", "mangler", "lucas-scooter", "foto", "zenko-tveco"}
+          keep = {".git", ".github", "send-test", "ole-kalender", "ole-todo", "mangler", "lucas-scooter", "foto", "zenko-tveco"}
           for child in list(dst.iterdir()):
               if child.name in keep:
                   continue
