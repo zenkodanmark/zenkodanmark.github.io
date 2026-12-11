@@ -344,21 +344,37 @@
       });
     });
   }
+  function withoutStaleTextRejects(queue) {
+    if (!Array.isArray(queue)) return [];
+    return queue.filter(function (item) {
+      return !(item && item.status === "rejected" && item.result === "text");
+    });
+  }
   function loadQueueFromStore() {
     return idbGet("queue").then(function (q) {
+      var loaded;
+      var persist = false;
       if (Array.isArray(q)) {
-        state.queue = q;
-        return;
+        loaded = q;
+      } else {
+        var old = lsJSON(LS_QUEUE);
+        loaded = Array.isArray(old) ? old : [];
+        if (loaded.length) {
+          lsDel(LS_QUEUE);
+          persist = true;
+        }
       }
-      var old = lsJSON(LS_QUEUE);
-      state.queue = Array.isArray(old) ? old : [];
-      if (state.queue.length) {
-        lsDel(LS_QUEUE);
-        return idbSet("queue", state.queue);
+      var cleaned = withoutStaleTextRejects(loaded);
+      state.queue = cleaned;
+      if (persist || cleaned.length !== loaded.length) {
+        return saveQueue().catch(function () { return null; });
       }
     }).catch(function () {
       var old = lsJSON(LS_QUEUE);
-      state.queue = Array.isArray(old) ? old : [];
+      var loaded = Array.isArray(old) ? old : [];
+      var cleaned = withoutStaleTextRejects(loaded);
+      state.queue = cleaned;
+      if (cleaned.length !== loaded.length) lsSet(LS_QUEUE, JSON.stringify(cleaned));
     });
   }
   function saveQueue() {
@@ -634,7 +650,9 @@
   }
 
   function submitBody(item) {
-    var body = { action: "submit", kind: item.kind, text: item.text || "" };
+    var text = item.text || "";
+    if (item.kind === "udfoert" && !String(text).trim()) text = "Udført";
+    var body = { action: "submit", kind: item.kind, text: text };
     if (item.kind !== "ny" && item.nr != null) body.nr = item.nr;
     if (item.kind === "ny") {
       body.priority = item.priority || "P2";
@@ -1189,10 +1207,17 @@
         card.append(thumbs);
       }
     }
+    var donePending = hasPendingDone(todo.nr);
     card.append(el("div", { class: "card-actions" }, [
       el("button", { type: "button", class: "act-note", "data-act": "note", text: "Note" }),
       el("button", { type: "button", class: "act-image", "data-act": "image", text: "Billede" }),
-      el("button", { type: "button", class: "act-done", "data-act": "done", text: "Udført" }),
+      el("button", {
+        type: "button",
+        class: "act-done",
+        "data-act": "done",
+        text: donePending ? "Sendt" : "Udført",
+        disabled: donePending,
+      }),
     ]));
     return card;
   }
@@ -1343,7 +1368,11 @@
       body.append(thumbs);
       hydrateThumbs(body);
     }
-    $("btn-done").hidden = false;
+    var doneBtn = $("btn-done");
+    var donePending = hasPendingDone(todo.nr);
+    doneBtn.hidden = false;
+    doneBtn.disabled = donePending;
+    doneBtn.textContent = donePending ? "Sendt" : "Udført";
     actions.hidden = false;
   }
 
@@ -1383,10 +1412,7 @@
     var title = $("sheet-title");
     var body = $("sheet-body");
     body.replaceChildren();
-    if (kind === "done") {
-      title.textContent = "Marker #" + state.actionNr + " udført?";
-      body.append(sheetActions("Nej", "Ja", markDone));
-    } else if (kind === "image") {
+    if (kind === "image") {
       title.textContent = "Billede til #" + state.actionNr;
       var pick = el("button", { type: "button", class: "btn-go pick-btn", id: "f-pick", text: "Vælg billede" });
       var file = el("input", { id: "f-file", type: "file", accept: "image/*", hidden: true });
@@ -1692,18 +1718,26 @@
     $("lightbox-img").removeAttribute("src");
   }
 
-  function markDone() {
-    var nr = state.actionNr;
-    if (nr == null) return;
-    var go = $("sheet-go");
-    if (go) go.disabled = true;
-    closeSheet();
-    enqueue({ kind: "udfoert", nr: nr, text: "" });
+  function hasPendingDone(nr) {
+    nr = Number(nr);
+    if (!nr) return false;
+    var local = state.queue.some(function (q) {
+      return q && q.kind === "udfoert" && Number(q.nr) === nr && q.status !== "rejected";
+    });
+    if (local) return true;
+    var server = (state.data && state.data.pending) || [];
+    return server.some(function (p) {
+      return p && p.kind === "udfoert" && Number(p.nr) === nr && p.status === "pending";
+    });
   }
 
-  function askDone(nr) {
-    state.actionNr = Number(nr);
-    openSheet("done");
+  function markDone(nr) {
+    if (nr == null) nr = state.actionNr;
+    nr = Number(nr);
+    if (!nr) return;
+    if (hasPendingDone(nr)) return;
+    state.actionNr = nr;
+    enqueue({ kind: "udfoert", nr: nr, text: "Udført" });
   }
 
   function openNote(nr) {
@@ -1829,7 +1863,10 @@
       if (name === "fold") toggleFold(nr);
       else if (name === "note") openNote(nr);
       else if (name === "image") openImage(nr);
-      else if (name === "done") askDone(nr);
+      else if (name === "done") {
+        if (act.disabled) return;
+        markDone(nr);
+      }
       return;
     }
     if (card.getAttribute("data-pending")) {
@@ -1849,7 +1886,7 @@
   });
   $("btn-done").addEventListener("click", function () {
     var todo = currentTodo();
-    if (todo) askDone(todo.nr);
+    if (todo) markDone(todo.nr);
   });
   $("btn-note").addEventListener("click", function () {
     var todo = currentTodo();
